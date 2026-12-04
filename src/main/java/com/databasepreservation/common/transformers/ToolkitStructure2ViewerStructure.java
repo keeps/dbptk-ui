@@ -20,7 +20,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -132,7 +135,8 @@ public class ToolkitStructure2ViewerStructure {
   private static final Pattern rowIndexPattern = Pattern.compile("^(.*\\.)?(\\d+)$");
 
   private static final Tika tika = new Tika();
-  private static String currentTable;
+  private static final Set<String> loggedTableWarnings = ConcurrentHashMap.newKeySet();
+  private static String currentTableUUID;
 
   /**
    * Private empty constructor
@@ -784,7 +788,7 @@ public class ToolkitStructure2ViewerStructure {
    *          needed)
    */
   public static ViewerRow getRow(CollectionStatus collectionConfiguration, ViewerTable table, Row row, long rowIndex,
-    String databasePath, String siardVersion, ZipFile sharedZipFile, boolean attemptToMatchColumnDisplayNames) {
+    String databasePath, String siardVersion, ZipFile sharedZipFile, boolean forceLegacySIARDDKColumnMatching) {
     setCurrentTable(table);
 
     ViewerRow result = new ViewerRow();
@@ -795,29 +799,31 @@ public class ToolkitStructure2ViewerStructure {
     result.setTableUUID(table.getUuid());
     result.setUuid(rowUUID);
     result.setCells(getCells(collectionConfiguration, table, row, databasePath, result, siardVersion, sharedZipFile,
-      attemptToMatchColumnDisplayNames));
+      forceLegacySIARDDKColumnMatching));
     return result;
   }
 
   private static void setCurrentTable(ViewerTable table) {
-    if (StringUtils.isAllBlank(currentTable) || (!currentTable.equals(table.getId()))) {
-      currentTable = table.getId();
+    if (!Objects.equals(currentTableUUID, table.getUuid())) {
+      currentTableUUID = table.getUuid();
+      loggedTableWarnings.clear();
     }
   }
 
   private static Map<String, ViewerCell> getCells(CollectionStatus collectionConfiguration, ViewerTable table, Row row,
     String databasePath, ViewerRow actualViewerRow, String siardVersion, ZipFile sharedZipFile,
-    boolean attemptToMatchColumnDisplayNames) {
+    boolean forceLegacySIARDDKColumnMatching) {
     Map<String, ViewerCell> result = new LinkedHashMap<>();
 
     Map<String, Cell> cellsByViewerColumnName = null;
+    Cell firstBinaryCell = null;
     boolean matchByColumnName = false;
-    if (attemptToMatchColumnDisplayNames) {
+    if (forceLegacySIARDDKColumnMatching) {
       cellsByViewerColumnName = mapCellsByColumnName(table, row);
+      firstBinaryCell = findFirstBinaryCell(row);
       matchByColumnName = anyColumnNameMatches(table, cellsByViewerColumnName);
-      if (!matchByColumnName) {
-        LOGGER.info("No column of table '{}' matched a cell by name in row {}, matching cells by position",
-          table.getId(), actualViewerRow.getUuid());
+      if (!matchByColumnName && loggedTableWarnings.add("positionFallback")) {
+        LOGGER.info("At least one row of table '{}' had no columns match a cell by name.", table.getId());
       }
     }
 
@@ -826,7 +832,8 @@ public class ToolkitStructure2ViewerStructure {
       String solrColumnName = viewerColumn.getSolrName();
       Cell columnCell;
       if (matchByColumnName) {
-        columnCell = cellsByViewerColumnName.get(viewerColumn.getDisplayName());
+        columnCell = isBinaryColumn(viewerColumn) ? firstBinaryCell
+          : cellsByViewerColumnName.get(viewerColumn.getDisplayName());
       } else {
         columnCell = row.getCells().get(colIndex);
       }
@@ -838,14 +845,29 @@ public class ToolkitStructure2ViewerStructure {
         } catch (ViewerException e) {
           LOGGER.error("Problem converting cell, omitted it (as if it were NULL)", e);
         }
-      } else {
-        LOGGER.warn("No cell found for column '{}' of table '{}' in row {}, skipped", viewerColumn.getDisplayName(),
-          table.getId(), actualViewerRow.getUuid());
+      } else if (loggedTableWarnings.add("missingCell:" + viewerColumn.getDisplayName())) {
+        LOGGER.warn(
+          "No cell found for column '{}' of table '{}' in row {}, skipped (further occurrences for this column are not logged)",
+          viewerColumn.getDisplayName(), table.getId(), actualViewerRow.getUuid());
       }
       colIndex++;
     }
 
     return result;
+  }
+
+  private static boolean isBinaryColumn(ViewerColumn column) {
+    ViewerType type = column.getType();
+    return type != null && ViewerType.dbTypes.BINARY.equals(type.getDbType());
+  }
+
+  private static Cell findFirstBinaryCell(Row row) {
+    for (Cell cell : row.getCells()) {
+      if (cell instanceof BinaryCell) {
+        return cell;
+      }
+    }
+    return null;
   }
 
   /**
@@ -880,8 +902,11 @@ public class ToolkitStructure2ViewerStructure {
       // -1 when the id is just 'columnName.rowIndex'
       int columnNameSeparator = rowIndexSeparator > 0 ? cellId.lastIndexOf('.', rowIndexSeparator - 1) : -1;
       if (rowIndexSeparator <= columnNameSeparator + 1) {
-        LOGGER.warn("Cell id '{}' of table '{}' does not match the expected format '[...].<column>.<row>', ignoring it",
-          cellId, table.getId());
+        if (loggedTableWarnings.add("cellIdFormat")) {
+          LOGGER.warn(
+            "Cell id '{}' of table '{}' does not match the expected format '[...].<column>.<row>', ignoring it (further occurrences in this table are not logged)",
+            cellId, table.getId());
+        }
         continue;
       }
       String columnName = cellId.substring(columnNameSeparator + 1, rowIndexSeparator);
