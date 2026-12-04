@@ -309,7 +309,7 @@ public class CollectionResource implements CollectionService {
       }
 
       String resultUUID = SIARDController.loadFromLocal(database.getPath(), databaseUUID, database.getVersion(),
-        new HashMap<>(), Map.of(DbvtkModuleFactory.PARAMETER_ATTEMPT_TO_MATCH_COLUMN_NAMES, "true"));
+        new HashMap<>(), Map.of(DbvtkModuleFactory.PARAMETER_FORCE_LEGACY_SIARDDK_COLUMN_MATCHING, "true"));
 
       if (collectionStatus != null && collectionStatus.getSavedSearches() != null) {
         for (SavedSearch savedSearch : collectionStatus.getSavedSearches()) {

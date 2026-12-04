@@ -26,13 +26,15 @@ import com.databasepreservation.model.reporters.Reporter;
  */
 public class DbvtkModuleFactory implements DatabaseModuleFactory {
   public static final String PARAMETER_DATABASE_UUID = "database-id";
-  public static final String PARAMETER_ATTEMPT_TO_MATCH_COLUMN_NAMES = "attempt-to-match-column-names";
+  public static final String PARAMETER_FORCE_LEGACY_SIARDDK_COLUMN_MATCHING = "force-legacy-siarddk-column-matching";
 
   private static final Parameter databaseUUID = new Parameter().longName(PARAMETER_DATABASE_UUID).shortName("dbid")
     .description("Database UUID to use in Solr").required(false).hasArgument(true).setOptionalArgument(false);
-  private static final Parameter attemptToMatchColumnNames = new Parameter()
-    .longName(PARAMETER_ATTEMPT_TO_MATCH_COLUMN_NAMES).shortName("amcn")
-    .description("Match the imported cells to the existing table columns by column name instead of by position")
+  private static final Parameter forceLegacySIARDDKColumnMatching = new Parameter()
+    .longName(PARAMETER_FORCE_LEGACY_SIARDDK_COLUMN_MATCHING).shortName("flsdcm")
+    .description("For legacy SIARD DK indexes, match the cells of the generated virtual_table and "
+      + "context_documentation tables to the stored columns by name, and the document column by type, instead of "
+      + "by position. Has no effect on other tables or SIARD formats")
     .required(false).hasArgument(false).valueIfSet("true").setOptionalArgument(false);
 
   @Override
@@ -59,7 +61,7 @@ public class DbvtkModuleFactory implements DatabaseModuleFactory {
   public Map<String, Parameter> getAllParameters() {
     HashMap<String, Parameter> parameterHashMap = new HashMap<>();
     parameterHashMap.put(databaseUUID.longName(), databaseUUID);
-    parameterHashMap.put(attemptToMatchColumnNames.longName(), attemptToMatchColumnNames);
+    parameterHashMap.put(forceLegacySIARDDKColumnMatching.longName(), forceLegacySIARDDKColumnMatching);
     return parameterHashMap;
   }
 
@@ -87,15 +89,15 @@ public class DbvtkModuleFactory implements DatabaseModuleFactory {
   @Override
   public DatabaseFilterModule buildExportModule(Map<Parameter, String> parameters, Reporter reporter) throws ModuleException{
     String pDatabaseUUID = parameters.get(databaseUUID);
-    boolean attemptToMatchColumnNamesFlag = Boolean.parseBoolean(parameters.get(attemptToMatchColumnNames));
+    boolean pForceLegacySIARDDKColumnMatching = Boolean.parseBoolean(parameters.get(forceLegacySIARDDKColumnMatching));
 
     reporter.exportModuleParameters(getModuleName(), PARAMETER_DATABASE_UUID, pDatabaseUUID,
-      PARAMETER_ATTEMPT_TO_MATCH_COLUMN_NAMES, String.valueOf(attemptToMatchColumnNamesFlag));
+      PARAMETER_FORCE_LEGACY_SIARDDK_COLUMN_MATCHING, String.valueOf(pForceLegacySIARDDKColumnMatching));
 
     if (StringUtils.isBlank(pDatabaseUUID)) {
       throw new ModuleException().withMessage("Unable to obtain the database to ingest the data");
     } else {
-      return new DbvtkExportModule(pDatabaseUUID, attemptToMatchColumnNamesFlag);
+      return new DbvtkExportModule(pDatabaseUUID, pForceLegacySIARDDKColumnMatching);
     }
   }
 }

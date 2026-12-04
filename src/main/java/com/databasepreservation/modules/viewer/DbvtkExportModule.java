@@ -24,6 +24,7 @@ import com.databasepreservation.common.client.models.status.collection.LargeObje
 import com.databasepreservation.common.client.models.structure.ViewerDatabase;
 import com.databasepreservation.common.client.models.structure.ViewerTable;
 import com.databasepreservation.common.server.ViewerFactory;
+import com.databasepreservation.common.server.batch.steps.extraction.LobTextExtractionStepUtils;
 import com.databasepreservation.common.server.index.DatabaseRowsSolrManager;
 import com.databasepreservation.common.server.index.schema.SolrRowsCollectionRegistry;
 import com.databasepreservation.common.transformers.ToolkitStructure2ViewerStructure;
@@ -35,6 +36,7 @@ import com.databasepreservation.model.exception.UnknownTypeException;
 import com.databasepreservation.model.modules.filters.DatabaseFilterModule;
 import com.databasepreservation.model.reporters.Reporter;
 import com.databasepreservation.model.structure.DatabaseStructure;
+import com.databasepreservation.model.structure.virtual.VirtualTableStructure;
 import com.databasepreservation.modules.DefaultExceptionNormalizer;
 
 /**
@@ -51,12 +53,14 @@ public class DbvtkExportModule implements DatabaseFilterModule {
   private String databaseUUID;
   private long rowIndex = 1;
   private ZipFile databaseZipFile;
-  private boolean attemptToMatchColumnDisplayNames;
+  private final boolean forceLegacySIARDDKColumnMatching;
+  private DatabaseStructure toolkitStructure;
+  private boolean legacySIARDDKColumnMatchingForCurrentTable = false;
   private static final Logger LOGGER = LoggerFactory.getLogger(DbvtkExportModule.class);
 
-  public DbvtkExportModule(String databaseUUID, boolean attemptToMatchColumnDisplayNames) {
+  public DbvtkExportModule(String databaseUUID, boolean forceLegacySIARDDKColumnMatching) {
     solrManager = ViewerFactory.getSolrManager();
-    this.attemptToMatchColumnDisplayNames = attemptToMatchColumnDisplayNames;
+    this.forceLegacySIARDDKColumnMatching = forceLegacySIARDDKColumnMatching;
     try {
       retrieved = solrManager.retrieve(ViewerDatabase.class, databaseUUID);
       collectionConfiguration = ViewerFactory.getConfigurationManager().getConfigurationCollection(databaseUUID,
@@ -117,6 +121,7 @@ public class DbvtkExportModule implements DatabaseFilterModule {
    */
   @Override
   public void handleStructure(DatabaseStructure structure) throws ModuleException {
+    toolkitStructure = structure;
     solrManager.addDatabaseRowCollection(collectionConfiguration);
   }
 
@@ -148,9 +153,24 @@ public class DbvtkExportModule implements DatabaseFilterModule {
   public void handleDataOpenTable(String tableId) throws ModuleException {
     rowsProcessedByTableCounter = 0;
     currentTable = retrieved.getMetadata().getTableById(tableId);
+    legacySIARDDKColumnMatchingForCurrentTable = forceLegacySIARDDKColumnMatching && isSIARDDKGeneratedTable(tableId);
+    if (legacySIARDDKColumnMatchingForCurrentTable) {
+      LOGGER.info("Using legacy SIARD DK column matching for table {}", tableId);
+    }
     solrManager.addTable(retrieved.getUuid(), currentTable);
     LOGGER.info("Processing table {}", tableId);
     // rowIndex = 1;
+  }
+
+  /**
+   * Whether the table is one of the tables the SIARD DK import modules generate
+   * themselves (virtual_table and context_documentation), instead of reading them
+   * from the archive. Only those tables are created as a
+   * {@link VirtualTableStructure}, by the SIARD DK import modules.
+   */
+  private boolean isSIARDDKGeneratedTable(String tableId) {
+    return retrieved.getVersion() != null && LobTextExtractionStepUtils.isDKVersion(retrieved.getVersion())
+      && toolkitStructure != null && toolkitStructure.getTableById(tableId) instanceof VirtualTableStructure;
   }
 
   /**
@@ -165,7 +185,7 @@ public class DbvtkExportModule implements DatabaseFilterModule {
   public void handleDataRow(Row row) throws ModuleException {
     solrManager.addRow(collectionConfiguration, ToolkitStructure2ViewerStructure.getRow(collectionConfiguration,
       currentTable, row, rowIndex++, retrieved.getPath(), retrieved.getVersion(), databaseZipFile,
-      attemptToMatchColumnDisplayNames));
+      legacySIARDDKColumnMatchingForCurrentTable));
 
     for (Cell cell : row.getCells()) {
       if (cell instanceof BinaryCell) {
