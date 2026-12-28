@@ -24,7 +24,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-import org.apache.commons.httpclient.HttpMethod;
 import org.apache.commons.lang3.StringUtils;
 import org.apereo.cas.client.util.AbstractCasFilter;
 import org.apereo.cas.client.validation.Assertion;
@@ -639,17 +638,6 @@ public class UserUtility {
     private Client getBasicAuthClient(String username, String password) {
       HttpAuthenticationFeature basicAuth = HttpAuthenticationFeature.basic(username, password);
       return ClientBuilder.newClient().register(basicAuth);
-    }
-
-    /**
-     * Returns an error message for invalid response from CAS server.
-     *
-     * @param method
-     *          the HTTP method
-     * @return a String with the error message.
-     */
-    private String invalidResponseMessage(final HttpMethod method) {
-      return String.format("Invalid response from CAS server: %s - %s", method.getStatusCode(), method.getStatusText());
     }
   }
 }

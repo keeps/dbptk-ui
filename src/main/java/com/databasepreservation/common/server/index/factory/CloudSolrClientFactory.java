@@ -21,11 +21,11 @@ import java.util.concurrent.TimeoutException;
 
 import org.apache.solr.client.solrj.SolrServerException;
 import org.apache.solr.client.solrj.impl.CloudSolrClient;
+import org.apache.solr.client.solrj.impl.SolrZkClientTimeout;
 import org.apache.solr.client.solrj.impl.ZkClientClusterStateProvider;
 import org.apache.solr.client.solrj.jetty.HttpJettySolrClient;
 import org.apache.solr.client.solrj.request.CollectionAdminRequest;
 import org.apache.solr.client.solrj.response.CollectionAdminResponse;
-import org.apache.solr.cloud.ZkController;
 import org.apache.solr.common.SolrException;
 import org.apache.solr.common.cloud.ClusterState;
 import org.apache.solr.common.cloud.Replica;
@@ -52,8 +52,9 @@ public class CloudSolrClientFactory extends SolrClientFactory<CloudSolrClient> {
     LOGGER.info("Instantiating SOLR Cloud at {}", solrCloudZooKeeperUrls);
 
     try {
-      ZkController.checkChrootPath(solrCloudZooKeeperUrls, true);
+      createChrootIfMissing(solrCloudZooKeeperUrls);
     } catch (KeeperException | InterruptedException e) {
+      SolrZkClient.checkInterrupted(e);
       LOGGER.error("Could not check zookeeper chroot path", e);
     }
 
@@ -90,6 +91,25 @@ public class CloudSolrClientFactory extends SolrClientFactory<CloudSolrClient> {
     } else {
       LOGGER.info("Solr basic authentication is DISABLED.");
       return new CloudSolrClient.Builder(zkHosts, zkChroot).build();
+    }
+  }
+
+  private static void createChrootIfMissing(String zkUrls) throws KeeperException, InterruptedException {
+    if (!SolrZkClient.containsChroot(zkUrls)) {
+      return;
+    }
+
+    int indexOfSlash = zkUrls.indexOf('/');
+    String chroot = zkUrls.substring(indexOfSlash);
+
+    try (SolrZkClient zkClient = new SolrZkClient.Builder().withUrl(zkUrls.substring(0, indexOfSlash))
+      .withTimeout(SolrZkClientTimeout.DEFAULT_ZK_CLIENT_TIMEOUT, TimeUnit.MILLISECONDS)
+      .withConnTimeOut(SolrZkClientTimeout.DEFAULT_ZK_CONNECT_TIMEOUT, TimeUnit.MILLISECONDS).build()) {
+      if (!zkClient.exists(chroot)) {
+        LOGGER.info("Creating chroot {}", chroot);
+        // creates missing parents and does not fail if the path was created meanwhile
+        zkClient.makePath(chroot, false);
+      }
     }
   }
 

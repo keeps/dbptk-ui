@@ -8,15 +8,16 @@
 package com.databasepreservation.common.filter;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import org.apache.commons.httpclient.HttpClient;
-import org.apache.commons.httpclient.HttpMethod;
-import org.apache.commons.httpclient.HttpStatus;
-import org.apache.commons.httpclient.NameValuePair;
-import org.apache.commons.httpclient.methods.DeleteMethod;
-import org.apache.commons.httpclient.methods.PostMethod;
 import org.roda.core.data.exceptions.AuthenticationDeniedException;
 import org.roda.core.data.exceptions.GenericException;
 import org.slf4j.Logger;
@@ -36,6 +37,9 @@ public class CasClient {
   private static final String NO_TICKET = "Successful ticket granting request, but no ticket found!";
   /** CAS server URL. */
   private final String casServerUrlPrefix;
+  /** HTTP client. */
+  private final HttpClient client = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+    .connectTimeout(Duration.ofSeconds(10)).build();
 
   /**
    * Constructor.
@@ -63,30 +67,19 @@ public class CasClient {
    */
   public String getTicketGrantingTicket(final String username, final String password)
     throws AuthenticationDeniedException, GenericException {
-    final HttpClient client = new HttpClient();
-    final PostMethod post = new PostMethod(String.format("%s/v1/tickets", this.casServerUrlPrefix));
-    post.setRequestBody(
-      new NameValuePair[] {new NameValuePair("username", username), new NameValuePair("password", password)});
-    try {
-      client.executeMethod(post);
-      final String response = post.getResponseBodyAsString();
-      if (post.getStatusCode() == HttpStatus.SC_CREATED) {
-        final Matcher matcher = Pattern.compile(".*action=\".*/(.*?)\".*").matcher(response);
-        if (matcher.matches()) {
-          return matcher.group(1);
-        }
-        LOGGER.warn(NO_TICKET);
-        throw new GenericException(NO_TICKET);
-      } else if (post.getStatusCode() == HttpStatus.SC_UNAUTHORIZED) {
-        throw new AuthenticationDeniedException("Could not create ticket: " + post.getStatusText());
-      } else {
-        LOGGER.warn(invalidResponseMessage(post));
-        throw new GenericException(invalidResponseMessage(post));
+    final HttpResponse<String> response = post(String.format("%s/v1/tickets", this.casServerUrlPrefix),
+      String.format("username=%s&password=%s", encode(username), encode(password)));
+    if (response.statusCode() == 201) {
+      final Matcher matcher = Pattern.compile(".*action=\".*/(.*?)\".*").matcher(response.body());
+      if (matcher.matches()) {
+        return matcher.group(1);
       }
-    } catch (final IOException e) {
-      throw new GenericException(e.getMessage(), e);
-    } finally {
-      post.releaseConnection();
+      LOGGER.warn(NO_TICKET);
+      throw new GenericException(NO_TICKET);
+    } else if (response.statusCode() == 401) {
+      throw new AuthenticationDeniedException("Could not create ticket: " + response.statusCode());
+    } else {
+      throw invalidResponse(response);
     }
   }
 
@@ -103,61 +96,40 @@ public class CasClient {
    *           if some error occurred.
    */
   public String getServiceTicket(final String ticketGrantingTicket, final String service) throws GenericException {
-    final HttpClient client = new HttpClient();
-    final PostMethod post = new PostMethod(String.format("%s/v1/tickets/%s", casServerUrlPrefix, ticketGrantingTicket));
-    post.setRequestBody(new NameValuePair[] {new NameValuePair("service", service)});
+    final HttpResponse<String> response = post(
+      String.format("%s/v1/tickets/%s", casServerUrlPrefix, ticketGrantingTicket), "service=" + encode(service));
+    if (response.statusCode() == 200) {
+      return response.body();
+    }
+    throw invalidResponse(response);
+  }
+
+  private HttpResponse<String> post(final String url, final String form) throws GenericException {
     try {
-      client.executeMethod(post);
-      final String response = post.getResponseBodyAsString();
-      if (post.getStatusCode() == HttpStatus.SC_OK) {
-        return response;
-      } else {
-        LOGGER.warn(invalidResponseMessage(post));
-        throw new GenericException(invalidResponseMessage(post));
-      }
+      final HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(30))
+        .header("Content-Type", "application/x-www-form-urlencoded").POST(HttpRequest.BodyPublishers.ofString(form))
+        .build();
+      return client.send(request, HttpResponse.BodyHandlers.ofString());
+    } catch (final IllegalArgumentException e) {
+      // no message or cause: both would carry the URL, which contains the ticket
+      throw new GenericException("Invalid CAS server request URL");
     } catch (final IOException e) {
       throw new GenericException(e.getMessage(), e);
-    } finally {
-      post.releaseConnection();
+    } catch (final InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new GenericException("Interrupted while contacting the CAS server", e);
     }
   }
 
-  /**
-   * Logout from the CAS server.
-   *
-   * @param ticketGrantingTicket
-   *          the <strong>Ticket Granting Ticket</strong>.
-   * @throws GenericException
-   *           if some error occurred.
-   */
-  public void logout(final String ticketGrantingTicket) throws GenericException {
-    final HttpClient client = new HttpClient();
-    final DeleteMethod method = new DeleteMethod(
-      String.format("%s/v1/tickets/%s", casServerUrlPrefix, ticketGrantingTicket));
-    try {
-      client.executeMethod(method);
-      if (method.getStatusCode() == HttpStatus.SC_OK) {
-        LOGGER.info("Logged out");
-      } else {
-        LOGGER.warn(invalidResponseMessage(method));
-        throw new GenericException(invalidResponseMessage(method));
-      }
-    } catch (final IOException e) {
-      throw new GenericException(e.getMessage(), e);
-    } finally {
-      method.releaseConnection();
-    }
+  private static String encode(final String value) {
+    // ISO-8859-1 is what commons-httpclient 3.1 used for forms, so logins keep behaving the same
+    return URLEncoder.encode(value, StandardCharsets.ISO_8859_1);
   }
 
-  /**
-   * Returns an error message for invalid response from CAS server.
-   *
-   * @param method
-   *          the HTTP method
-   * @return a String with the error message.
-   */
-  private String invalidResponseMessage(final HttpMethod method) {
-    return String.format("Invalid response from CAS server: %s - %s", method.getStatusCode(), method.getStatusText());
+  private static GenericException invalidResponse(final HttpResponse<?> response) {
+    final String message = "Invalid response from CAS server: " + response.statusCode();
+    LOGGER.warn(message);
+    return new GenericException(message);
   }
 
 }
