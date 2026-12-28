@@ -175,7 +175,6 @@ public class ViewerConfiguration extends ViewerAbstractConfiguration {
   private static Path configPath;
   private static Path exampleConfigPath;
   private static Path reportsPath;
-  private static Path indexPath;
   private static Path SIARDFilesPath;
   private static Path SIARDReportValidationPath;
   private static Path mapDBPath;
@@ -394,10 +393,6 @@ public class ViewerConfiguration extends ViewerAbstractConfiguration {
   @Override
   public Path getLobPath() {
     return lobsPath;
-  }
-
-  public Path getIndexPath() {
-    return indexPath;
   }
 
   public Path getMapDBPath() {
@@ -676,7 +671,6 @@ public class ViewerConfiguration extends ViewerAbstractConfiguration {
     lobsPath = viewerHomePath.resolve(ViewerConstants.VIEWER_LOBS_FOLDER);
     logPath = viewerHomePath.resolve(ViewerConstants.VIEWER_LOG_FOLDER);
     reportsPath = viewerHomePath.resolve(ViewerConstants.VIEWER_REPORTS_FOLDER);
-    indexPath = viewerHomePath.resolve(ViewerConstants.VIEWER_INDEX_FOLDER);
     SIARDFilesPath = viewerHomePath.resolve(ViewerConstants.VIEWER_SIARD_FILES_FOLDER);
     SIARDReportValidationPath = viewerHomePath.resolve(ViewerConstants.VIEWER_VALIDATIONS_REPORTS_FOLDER);
     mapDBPath = viewerHomePath.resolve(ViewerConstants.VIEWER_MAPDB_FOLDER);

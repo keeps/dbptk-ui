@@ -33,12 +33,14 @@ public abstract class SolrClientFactory<T extends SolrClient> {
         if (instance == null) {
             if (ViewerConfiguration.getInstance()
                     .getViewerConfigurationAsString("", ViewerConfiguration.PROPERTY_SOLR_ZOOKEEPER_HOSTS).isEmpty()) {
-                instance = new EmbeddedSolrClientFactory();
-            } else {
-                // TODO get factory type from config
-                instance = new CloudSolrClientFactory();
+                String message = "Solr is not configured: set the '" + ViewerConfiguration.PROPERTY_SOLR_ZOOKEEPER_HOSTS
+                        + "' property or the SOLR_ZOOKEEPER_HOSTS environment variable";
+                // logged here because the first call runs in a bare Thread
+                LOGGER.error(message);
+                throw new IllegalStateException(message);
             }
 
+            instance = new CloudSolrClientFactory();
             instance.init();
         }
         return instance;

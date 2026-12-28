@@ -79,7 +79,6 @@ public class ViewerConstants {
   public static final String VIEWER_MAPDB_FOLDER = "mapdb";
   public static final String VIEWER_VALIDATIONS_REPORTS_FOLDER = "validations-reports";
   public static final String VIEWER_REPORTS_FOLDER = "reports";
-  public static final String VIEWER_INDEX_FOLDER = "index";
   public static final String VIEWER_ACTIVITY_LOG_FOLDER = "activity-logs";
   public static final String VIEWER_DATABASES_FOLDER = "databases";
   public static final String VIEWER_H2_DATA_FOLDER = "h2/data";
